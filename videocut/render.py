@@ -63,8 +63,10 @@ def caption_geometry(config: dict) -> tuple[int, int, int]:
     """Share caption geometry between compositing and encoded-pixel checks."""
     w, h = config["width"], config["height"]
     style = config.get("subtitle_style", {})
-    if not isinstance(style, dict) or set(style) - {"width", "top", "font_size"}:
-        raise ValueError("subtitle_style accepts width, top and font_size")
+    if not isinstance(style, dict) or set(style) - {"width", "top", "font_size", "preset"}:
+        raise ValueError("subtitle_style accepts width, top, font_size and preset")
+    if style.get("preset", "default") not in {"default", "compact-light"}:
+        raise ValueError("Unknown subtitle preset")
     width = style.get("width", int(w * 0.88))
     top = style.get("top", round(h * 0.785))
     size = style.get("font_size", round(w * 0.050))
@@ -73,6 +75,26 @@ def caption_geometry(config: dict) -> tuple[int, int, int]:
     if not (48 < width <= w and size > 0 and 0 <= top <= h - size - 54):
         raise ValueError("Subtitle geometry must fit inside the video")
     return width, top, size
+
+
+def make_subtitle(text: str, config: dict) -> Image.Image:
+    """Unanimated caption pixels shared by composition and frame verification."""
+    width, _, size = caption_geometry(config)
+    if config.get("subtitle_style", {}).get("preset") != "compact-light":
+        return make_text(text, width, size, color="#fff8e7", pill=True)
+    glyphs = make_text(text, width, size, color="#483723")
+    box = glyphs.getbbox()
+    if box is None:
+        return glyphs
+    pad_x, pad_y = max(10, size // 2), max(6, size // 4)
+    left, top, right, bottom = box
+    image = Image.new("RGBA", glyphs.size)
+    ImageDraw.Draw(image).rounded_rectangle(
+        (max(0, left-pad_x), max(0, top-pad_y),
+         min(width-1, right+pad_x), min(image.height-1, bottom+pad_y)),
+        radius=max(6, size // 4), fill=(247, 238, 219, 255),
+    )
+    return Image.alpha_composite(image, glyphs)
 
 
 def render_backgrounds(
@@ -233,7 +255,7 @@ def compose(
     def text_layer(
         text, size, y, start=0, seconds=total, color="#fff8e7", pill=False, width=None
     ):
-        image = make_text(
+        image = make_subtitle(text, config) if pill else make_text(
             text, int(w * 0.88) if width is None else width, size, color=color, pill=pill
         )
         clip = (

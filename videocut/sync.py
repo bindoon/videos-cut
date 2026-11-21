@@ -97,6 +97,16 @@ def _dilate(mask):
     )
 
 
+def _binary_square_filter(mask, radius, *, require_all):
+    """Binary square max/min via integral sums, independent of kernel area."""
+    width = 2 * radius + 1
+    padded = np.pad(mask.astype(np.int32), radius)
+    sums = np.pad(padded, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    counts = (sums[width:, width:] - sums[:-width, width:]
+              - sums[width:, :-width] + sums[:-width, :-width])
+    return counts == width * width if require_all else counts > 0
+
+
 def detect_caption_pixels(video, config, cues):
     """Match glyphs in every decoded frame; timing never comes from cue JSON.
 
@@ -111,6 +121,7 @@ def detect_caption_pixels(video, config, cues):
         raise ValueError("Subtitle verification requires a zero-based video timeline")
     w, h = config["width"], config["height"]
     width, y, size = caption_geometry(config)
+    compact = config.get("subtitle_style", {}).get("preset") == "compact-light"
     texts = list(dict.fromkeys(c["text"] for c in cues))
     images = [
         np.asarray(make_text(t, width, size, color="#fff8e7", pill=True)) for t in texts
@@ -155,6 +166,18 @@ def detect_caption_pixels(video, config, cues):
                 & (pixels[:, :, 2] > 180)
                 & (pixels[:, :, 0].astype(int) - pixels[:, :, 1] < 30)
             )
+            if compact:
+                # Require dark glyphs adjacent to the light plate, rejecting
+                # dark scenery exposed outside its content-sized rectangle.
+                # Keep global precision: extra words must not be hidden by a
+                # candidate-specific crop that only sees a matching substring.
+                plate = np.max(np.abs(pixels.astype(int) - np.array([247, 238, 219])), axis=2) < 8
+                radius = max(3, size // 2 + 2)
+                padded = np.pad(plate, radius + 2)
+                closed = _binary_square_filter(padded, radius, require_all=False)
+                closed = _binary_square_filter(closed, radius + 2, require_all=True)
+                plate = closed[radius + 2:-(radius + 2), radius + 2:-(radius + 2)]
+                white = (np.max(np.abs(pixels.astype(int) - np.array([72, 55, 35])), axis=2) < 30) & plate
             white_count = int(white.sum())
             if white_count < 20:
                 labels.append(-1)

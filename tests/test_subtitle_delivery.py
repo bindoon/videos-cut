@@ -200,3 +200,41 @@ def test_actual_moviepy_video_is_checked_and_delayed_video_fails(
         in reason
         for reason in rejected["failures"]
     )
+
+
+@pytest.mark.parametrize('damage', ['none', 'missing', 'wrong', 'substring', 'late', 'extra'])
+def test_compact_light_captions_keep_encoded_pixel_rejection(tmp_path, damage):
+    from PIL import Image
+    from moviepy import VideoClip
+    from videocut.render import make_subtitle
+    from videocut.sync import detect_caption_pixels
+    config = {'width': 640, 'height': 360, 'fps': 20,
+              'subtitle_style': {'width': 550, 'top': 265, 'font_size': 24,
+                                 'preset': 'compact-light'}}
+    cues = [{'text': '第一句，', 'start': .2, 'end': 1.2}]
+    good = make_subtitle('第一句，', config)
+    wrong = make_subtitle('错误第一句，错误' if damage == 'substring' else '完全不同。', config)
+    def frame(t):
+        # Changing light/dark scenery remains exposed outside the compact box.
+        a = np.empty((360,640,3), dtype=np.uint8)
+        a[:,:320] = (238,226,204); a[:,320:] = (48+int(t*5),40,30)
+        im=Image.fromarray(a).convert('RGBA')
+        start = .6 if damage == 'late' else .2
+        visible = start <= t < (1.6 if damage == 'late' else 1.2)
+        if damage == 'extra' and 1.5 <= t < 1.8: visible = True
+        if visible and damage != 'missing':
+            im.alpha_composite(wrong if damage in {'wrong', 'substring'} else good, (45,265))
+        return np.asarray(im.convert('RGB'))
+    video=tmp_path/'compact.mp4'
+    clip=VideoClip(frame, duration=2)
+    try: clip.write_videofile(str(video), fps=20, codec='libx264', audio=False, logger=None)
+    finally: clip.close()
+    observed, fps, audit=detect_caption_pixels(video,config,cues)
+    errors,_=check_boundaries(cues,[{'text':'第一句，','speech_start':.3,'speech_end':1.1}],observed,fps)
+    if damage == 'none':
+        assert not errors
+        assert not audit['unexpected_runs']
+        assert observed == [{'start': .2, 'end': 1.2}]
+        assert good.getbbox()[2]-good.getbbox()[0] < 220
+    elif damage == 'extra': assert audit['unexpected_runs']
+    else: assert errors
