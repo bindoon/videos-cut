@@ -1,0 +1,13 @@
+{
+  "schema": "codefilm-v1",
+  "entry": "index.html",
+  "timeline": "timeline-v2.json",
+  "width": 1920,
+  "height": 1080,
+  "chunk_frames": 150,
+  "sources": [
+    "main.js",
+    "fonts",
+    "images"
+  ]
+}
